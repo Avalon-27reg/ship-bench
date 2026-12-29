@@ -1,0 +1,292 @@
+{
+  "month": "2026-11",
+  "totals": {
+    "calls": 3649,
+    "answered": 2422,
+    "leads": 563,
+    "talkSec": 524750,
+    "revenueCents": 199507500,
+    "uniqueClients": 1918
+  },
+  "operators": [
+    {
+      "id": "op-01",
+      "name": "Alice Carter",
+      "calls": 519,
+      "answered": 343,
+      "leads": 99,
+      "talkSec": 72045,
+      "revenueCents": 34973500
+    },
+    {
+      "id": "op-02",
+      "name": "Daniel Brooks",
+      "calls": 452,
+      "answered": 294,
+      "leads": 88,
+      "talkSec": 63525,
+      "revenueCents": 31801500
+    },
+    {
+      "id": "op-04",
+      "name": "Olivia \"Liv\" Bennett",
+      "calls": 397,
+      "answered": 258,
+      "leads": 61,
+      "talkSec": 57600,
+      "revenueCents": 21439000
+    },
+    {
+      "id": "op-08",
+      "name": "Elena Morris",
+      "calls": 395,
+      "answered": 258,
+      "leads": 65,
+      "talkSec": 56000,
+      "revenueCents": 21113000
+    },
+    {
+      "id": "op-05",
+      "name": "Maya Lin",
+      "calls": 334,
+      "answered": 236,
+      "leads": 44,
+      "talkSec": 51510,
+      "revenueCents": 17764500
+    },
+    {
+      "id": "op-03",
+      "name": "Samuel Hayes",
+      "calls": 406,
+      "answered": 281,
+      "leads": 52,
+      "talkSec": 61360,
+      "revenueCents": 17686500
+    },
+    {
+      "id": "op-09",
+      "name": "Liam & Noah",
+      "calls": 274,
+      "answered": 177,
+      "leads": 41,
+      "talkSec": 39960,
+      "revenueCents": 17344000
+    },
+    {
+      "id": "op-10",
+      "name": "Victor Reed",
+      "calls": 298,
+      "answered": 196,
+      "leads": 48,
+      "talkSec": 44440,
+      "revenueCents": 17127500
+    },
+    {
+      "id": "op-06",
+      "name": "Lucas Rivera",
+      "calls": 351,
+      "answered": 229,
+      "leads": 45,
+      "talkSec": 48800,
+      "revenueCents": 14808500
+    },
+    {
+      "id": "op-07",
+      "name": "Peter Foster <intern>",
+      "calls": 223,
+      "answered": 150,
+      "leads": 20,
+      "talkSec": 29510,
+      "revenueCents": 5449500
+    },
+    {
+      "id": "op-12",
+      "name": "Claire Howard",
+      "calls": 0,
+      "answered": 0,
+      "leads": 0,
+      "talkSec": 0,
+      "revenueCents": 0
+    }
+  ],
+  "days": [
+    {
+      "date": "2026-11-01",
+      "calls": 114,
+      "answered": 76
+    },
+    {
+      "date": "2026-11-02",
+      "calls": 154,
+      "answered": 96
+    },
+    {
+      "date": "2026-11-03",
+      "calls": 149,
+      "answered": 101
+    },
+    {
+      "date": "2026-11-04",
+      "calls": 200,
+      "answered": 132
+    },
+    {
+      "date": "2026-11-05",
+      "calls": 165,
+      "answered": 109
+    },
+    {
+      "date": "2026-11-06",
+      "calls": 159,
+      "answered": 111
+    },
+    {
+      "date": "2026-11-07",
+      "calls": 100,
+      "answered": 64
+    },
+    {
+      "date": "2026-11-08",
+      "calls": 69,
+      "answered": 41
+    },
+    {
+      "date": "2026-11-09",
+      "calls": 174,
+      "answered": 114
+    },
+    {
+      "date": "2026-11-10",
+      "calls": 177,
+      "answered": 123
+    },
+    {
+      "date": "2026-11-11",
+      "calls": 144,
+      "answered": 96
+    },
+    {
+      "date": "2026-11-12",
+      "calls": 118,
+      "answered": 63
+    },
+    {
+      "date": "2026-11-13",
+      "calls": 134,
+      "answered": 83
+    },
+    {
+      "date": "2026-11-14",
+      "calls": 89,
+      "answered": 61
+    },
+    {
+      "date": "2026-11-15",
+      "calls": 37,
+      "answered": 28
+    },
+    {
+      "date": "2026-11-16",
+      "calls": 122,
+      "answered": 84
+    },
+    {
+      "date": "2026-11-17",
+      "calls": 123,
+      "answered": 78
+    },
+    {
+      "date": "2026-11-18",
+      "calls": 124,
+      "answered": 81
+    },
+    {
+      "date": "2026-11-19",
+      "calls": 128,
+      "answered": 82
+    },
+    {
+      "date": "2026-11-20",
+      "calls": 136,
+      "answered": 90
+    },
+    {
+      "date": "2026-11-21",
+      "calls": 79,
+      "answered": 63
+    },
+    {
+      "date": "2026-11-22",
+      "calls": 49,
+      "answered": 34
+    },
+    {
+      "date": "2026-11-23",
+      "calls": 136,
+      "answered": 94
+    },
+    {
+      "date": "2026-11-24",
+      "calls": 121,
+      "answered": 81
+    },
+    {
+      "date": "2026-11-25",
+      "calls": 136,
+      "answered": 91
+    },
+    {
+      "date": "2026-11-26",
+      "calls": 125,
+      "answered": 88
+    },
+    {
+      "date": "2026-11-27",
+      "calls": 139,
+      "answered": 93
+    },
+    {
+      "date": "2026-11-28",
+      "calls": 85,
+      "answered": 52
+    },
+    {
+      "date": "2026-11-29",
+      "calls": 38,
+      "answered": 21
+    },
+    {
+      "date": "2026-11-30",
+      "calls": 125,
+      "answered": 92
+    }
+  ],
+  "topSources": [
+    {
+      "source": "marketplace",
+      "leads": 166
+    },
+    {
+      "source": "website",
+      "leads": 116
+    },
+    {
+      "source": "search_ads",
+      "leads": 89
+    },
+    {
+      "source": "referral",
+      "leads": 58
+    },
+    {
+      "source": "directory",
+      "leads": 50
+    }
+  ],
+  "skipped": {
+    "invalid": 32,
+    "duplicate": 20,
+    "unknown_operator": 20,
+    "out_of_month": 100
+  }
+}

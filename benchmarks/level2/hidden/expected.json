@@ -1,0 +1,6 @@
+{
+  "aggregate.hidden.test.ts": 16,
+  "e2e.hidden.test.ts": 8,
+  "perf.hidden.test.ts": 2,
+  "render.hidden.test.ts": 8
+}

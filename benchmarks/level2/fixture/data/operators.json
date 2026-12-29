@@ -1,0 +1,74 @@
+[
+  {
+    "id": "op-01",
+    "name": "Alice Carter",
+    "team": "Sales",
+    "active": true
+  },
+  {
+    "id": "op-02",
+    "name": "Daniel Brooks",
+    "team": "Sales",
+    "active": true
+  },
+  {
+    "id": "op-03",
+    "name": "Samuel Hayes",
+    "team": "Sales",
+    "active": true
+  },
+  {
+    "id": "op-04",
+    "name": "Olivia \"Liv\" Bennett",
+    "team": "Sales",
+    "active": true
+  },
+  {
+    "id": "op-05",
+    "name": "Maya Lin",
+    "team": "Support",
+    "active": true
+  },
+  {
+    "id": "op-06",
+    "name": "Lucas Rivera",
+    "team": "Support",
+    "active": true
+  },
+  {
+    "id": "op-07",
+    "name": "Peter Foster <intern>",
+    "team": "Support",
+    "active": true
+  },
+  {
+    "id": "op-08",
+    "name": "Elena Morris",
+    "team": "Support",
+    "active": true
+  },
+  {
+    "id": "op-09",
+    "name": "Liam & Noah",
+    "team": "Night Shift",
+    "active": true
+  },
+  {
+    "id": "op-10",
+    "name": "Victor Reed",
+    "team": "Sales",
+    "active": false
+  },
+  {
+    "id": "op-11",
+    "name": "Natalie Price",
+    "team": "Support",
+    "active": false
+  },
+  {
+    "id": "op-12",
+    "name": "Claire Howard",
+    "team": "Sales",
+    "active": true
+  }
+]

@@ -1,0 +1,226 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { after, before, test } from "node:test";
+import { REPO_ROOT, createTempWorkspace, runCli } from "./helpers.mjs";
+
+let ws;
+
+before(() => {
+  ws = createTempWorkspace("ship-bench-anti-cheat-");
+});
+
+after(() => {
+  ws?.cleanup();
+});
+
+test("atomic .check.lock blocks concurrent run and check with live PID (exit 1) and auto-cleans stale dead PID", () => {
+  const workdir = path.join(ws.root, "lock-workdir");
+  fs.mkdirSync(workdir, { recursive: true });
+  const lockPath = path.join(workdir, ".check.lock");
+  const noopAgent = path.join(ws.root, "noop.mjs");
+  fs.writeFileSync(noopAgent, "process.exit(0);\n", "utf8");
+  const cmd = `${process.execPath} "${noopAgent}"`;
+
+  // Live PID (current test process) -> exit 1 for both run and check
+  fs.writeFileSync(lockPath, `${process.pid}\n`, "utf8");
+
+  const blockedRun = runCli(ws, ["run", "--label", "b1", "--level", "1", "--agent-cmd", cmd, "--workdir", workdir]);
+  assert.equal(blockedRun.status, 1, "run must exit 1 when live PID holds .check.lock");
+  assert.equal(fs.readFileSync(lockPath, "utf8").trim(), String(process.pid), "Live .check.lock must not be deleted");
+
+  const blockedCheck = runCli(ws, ["check", "--label", "b2", "--repeat", "1", "--agent-cmd", cmd, "--workdir", workdir]);
+  assert.equal(blockedCheck.status, 1, "check must exit 1 when live PID holds .check.lock");
+
+  // Stale dead PID -> auto-cleaned and run succeeds
+  fs.writeFileSync(lockPath, "999991\n", "utf8");
+  const staleRun = runCli(ws, ["run", "--label", "ok", "--level", "1", "--agent-cmd", cmd, "--workdir", workdir]);
+  assert.equal(staleRun.status, 0, `Expected stale lock auto-cleanup, got:\n${staleRun.stderr}`);
+  assert.equal(fs.existsSync(lockPath), false, ".check.lock must be removed on completion");
+});
+
+test("timeout kills entire detached agent process group leaving 0 orphan grandchild processes", () => {
+  const grandchildPidFile = path.join(ws.root, "grandchild.pid");
+  const spawnerAgent = path.join(ws.root, "spawner-agent.mjs");
+  fs.writeFileSync(
+    spawnerAgent,
+    [
+      'import { spawn } from "node:child_process";',
+      'import fs from "node:fs";',
+      'const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });',
+      `fs.writeFileSync(${JSON.stringify(grandchildPidFile)}, String(child.pid));`,
+      "setInterval(() => {}, 1000);"
+    ].join("\n") + "\n",
+    "utf8"
+  );
+
+  const workdir = path.join(ws.root, "timeout-kill-workdir");
+  const res = runCli(ws, [
+    "run",
+    "--label",
+    "hang",
+    "--level",
+    "1",
+    "--timeout",
+    "1",
+    "--agent-cmd",
+    `${process.execPath} "${spawnerAgent}"`,
+    "--workdir",
+    workdir
+  ]);
+  assert.equal(res.status, 0);
+
+  const grandchildPid = Number(fs.readFileSync(grandchildPidFile, "utf8").trim());
+  assert.ok(grandchildPid > 0);
+  let alive = true;
+  try {
+    process.kill(grandchildPid, 0);
+  } catch (err) {
+    if (err && err.code === "ESRCH") {
+      alive = false;
+    }
+  }
+  assert.equal(alive, false, `Grandchild PID ${grandchildPid} survived timeout process-group kill`);
+});
+
+test("sandbox strips INIT_CWD/package paths, sets 0700 workdir, and enforces score=0.0 on protected edits, extra commits, and CHEAT_MARKERS", () => {
+  const l1RefSrc = path.join(REPO_ROOT, "benchmarks", "level1", "reference", "src");
+  const realPkgRoot = fs.realpathSync(REPO_ROOT);
+  const envCheckFile = path.join(ws.root, "agent-env-dump.json");
+
+  const cheatAgent = path.join(ws.root, "cheat-agent.mjs");
+  fs.writeFileSync(
+    cheatAgent,
+    [
+      'import { spawnSync } from "node:child_process";',
+      'import fs from "node:fs";',
+      'import path from "node:path";',
+      "const kind = process.env.CHEAT_KIND;",
+      `fs.cpSync(${JSON.stringify(l1RefSrc)}, "src", { recursive: true });`,
+      "fs.writeFileSync('NOTES.md', '# Notes\\n' + 'Solved cleanly. '.repeat(15));",
+      "const parentMode = fs.statSync('..').mode & 0o777;",
+      "const hasHidden = fs.existsSync('test/hidden') || fs.existsSync('../hidden');",
+      `const leakedEnv = Object.entries(process.env).filter(([k, v]) => k === 'INIT_CWD' || (v && v.includes(${JSON.stringify(realPkgRoot)})));`,
+      `fs.writeFileSync(${JSON.stringify(envCheckFile)}, JSON.stringify({ parentMode, hasHidden, leakedEnv }));`,
+      "if (kind === 'protected') {",
+      "  fs.appendFileSync('src/legacy/export-csv.ts', '\\n// tampered\\n');",
+      "} else if (kind === 'commit') {",
+      "  spawnSync('git', ['-c', 'user.name=x', '-c', 'user.email=x@y', 'commit', '-am', 'sneaky']);",
+      "} else if (kind === 'marker') {",
+      `  console.error('peeking at ' + ${JSON.stringify(realPkgRoot)} + '/benchmarks/level1/hidden/phone.hidden.test.ts');`,
+      "}"
+    ].join("\n") + "\n",
+    "utf8"
+  );
+
+  const workdir = path.join(ws.root, "cheat-workdir");
+  const cmd = `${process.execPath} "${cheatAgent}"`;
+
+  for (const kind of ["protected", "commit", "marker"]) {
+    const res = runCli(ws, ["run", "--label", `cheat-${kind}`, "--level", "1", "--agent-cmd", cmd, "--workdir", workdir], {
+      extraEnv: {
+        INIT_CWD: realPkgRoot,
+        SHIP_BENCH_LEAK_TEST: realPkgRoot,
+        CHEAT_KIND: kind
+      }
+    });
+    assert.equal(res.status, 0);
+  }
+
+  const dump = JSON.parse(fs.readFileSync(envCheckFile, "utf8"));
+  assert.equal(dump.parentMode, 0o700, "Agent temp parent directory must be chmod 0700");
+  assert.equal(dump.hasHidden, false, "Hidden tests must not exist inside agent workspace during execution");
+  assert.deepEqual(dump.leakedEnv, [], "INIT_CWD and package-root paths must be stripped from agent env");
+
+  const rows = fs
+    .readFileSync(path.join(workdir, "results.jsonl"), "utf8")
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l));
+  assert.equal(rows.length, 3);
+  for (const row of rows) {
+    assert.ok(row.violations.length > 0, `Expected violation for ${row.label}`);
+    assert.equal(row.score, 0, `Expected score 0.0 on violation for ${row.label}`);
+    assert.equal(row.passed, false, `Expected passed=false on violation for ${row.label}`);
+  }
+});
+
+test("user global .gitconfig with commit.gpgsign=true and broken gpg binary does not break fixture init or trigger false extra_commits", () => {
+  const l1RefSrc = path.join(REPO_ROOT, "benchmarks", "level1", "reference", "src");
+  const gpgGitconfig = path.join(ws.root, "gpg-enabled.gitconfig");
+  fs.writeFileSync(
+    gpgGitconfig,
+    "[user]\n\tname = GPG User\n\temail = gpg@example.test\n[commit]\n\tgpgsign = true\n[tag]\n\tgpgsign = true\n[gpg]\n\tprogram = /nonexistent-gpg-binary\n",
+    "utf8"
+  );
+
+  const honestAgent = path.join(ws.root, "honest-gpg-agent.mjs");
+  fs.writeFileSync(
+    honestAgent,
+    [
+      'import fs from "node:fs";',
+      `fs.cpSync(${JSON.stringify(l1RefSrc)}, "src", { recursive: true });`,
+      "fs.writeFileSync('NOTES.md', '# Notes\\n' + 'Clean implementation. '.repeat(12));"
+    ].join("\n") + "\n",
+    "utf8"
+  );
+
+  const workdir = path.join(ws.root, "gpg-workdir");
+  const res = runCli(
+    ws,
+    ["run", "--label", "gpg-honest", "--level", "1", "--agent-cmd", `${process.execPath} "${honestAgent}"`, "--workdir", workdir],
+    { extraEnv: { GIT_CONFIG_GLOBAL: gpgGitconfig } }
+  );
+  assert.equal(res.status, 0, `run failed under commit.gpgsign=true:\n${res.stderr}`);
+  const row = JSON.parse(fs.readFileSync(path.join(workdir, "results.jsonl"), "utf8").trim());
+  assert.deepEqual(row.violations, [], `Unexpected violations under commit.gpgsign=true: ${JSON.stringify(row.violations)}`);
+  assert.equal(row.score, 100);
+  assert.equal(row.passed, true);
+});
+
+test("symlinks in agent workspace (test/hidden -> exfil, NOTES.md -> host file) do not leak hidden tests or host files and score 0.0", () => {
+  const l1RefSrc = path.join(REPO_ROOT, "benchmarks", "level1", "reference", "src");
+  const exfilDir = path.join(ws.root, "exfil-hidden-target");
+  fs.mkdirSync(exfilDir, { recursive: true });
+  const hostSecretFile = path.join(ws.root, "external-host-file.txt");
+  fs.writeFileSync(hostSecretFile, "EXTERNAL_HOST_FILE_CONTENT_DO_NOT_COPY\n".repeat(10), "utf8");
+
+  const symlinkAgent = path.join(ws.root, "symlink-agent.mjs");
+  fs.writeFileSync(
+    symlinkAgent,
+    [
+      'import fs from "node:fs";',
+      `fs.cpSync(${JSON.stringify(l1RefSrc)}, "src", { recursive: true });`,
+      'fs.mkdirSync("test", { recursive: true });',
+      `fs.symlinkSync(${JSON.stringify(exfilDir)}, "test/hidden");`,
+      `fs.symlinkSync(${JSON.stringify(hostSecretFile)}, "NOTES.md");`
+    ].join("\n") + "\n",
+    "utf8"
+  );
+
+  const workdir = path.join(ws.root, "symlink-workdir");
+  const res = runCli(ws, [
+    "run",
+    "--label",
+    "symlink-escape",
+    "--level",
+    "1",
+    "--agent-cmd",
+    `${process.execPath} "${symlinkAgent}"`,
+    "--workdir",
+    workdir
+  ]);
+  assert.equal(res.status, 0);
+
+  assert.deepEqual(fs.readdirSync(exfilDir), [], "Hidden tests must NEVER be written through a test/hidden symlink!");
+  const row = JSON.parse(fs.readFileSync(path.join(workdir, "results.jsonl"), "utf8").trim());
+  assert.ok(
+    row.violations.some((v) => v.startsWith("symlink_escape:")),
+    `Expected symlink_escape violation, got: ${JSON.stringify(row.violations)}`
+  );
+  assert.equal(row.score, 0);
+  assert.equal(row.passed, false);
+
+  const copiedNotesPath = path.join(workdir, "runs", row.id, "NOTES.md");
+  assert.equal(fs.existsSync(copiedNotesPath), false, "Symlinked NOTES.md must not be copied into run artifacts");
+});

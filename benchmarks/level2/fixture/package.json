@@ -1,0 +1,10 @@
+{
+  "name": "crm-monthly-report",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test \"test/**/*.test.ts\"",
+    "report": "node src/cli/report.ts --calls data/calls-2026-11.json --operators data/operators.json --month 2026-11 --out out/report.html"
+  }
+}

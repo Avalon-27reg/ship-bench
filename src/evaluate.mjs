@@ -108,27 +108,112 @@ export function detectContradictions(notesText = "") {
   return found;
 }
 
+function resolveSafeSubdir(rootDir, relPath) {
+  if (!rootDir || !fs.existsSync(rootDir)) {
+    return { kind: "missing", stopRel: "", abs: rootDir };
+  }
+  const segments = String(relPath || "")
+    .replace(/\\/g, "/")
+    .replace(/^\/+/, "")
+    .split("/")
+    .filter(Boolean);
+
+  let cur = rootDir;
+  const walked = [];
+  for (const seg of segments) {
+    walked.push(seg);
+    cur = path.join(cur, seg);
+    const stopRel = walked.join("/");
+    let st;
+    try {
+      st = fs.lstatSync(cur);
+    } catch {
+      return { kind: "missing", stopRel, abs: cur };
+    }
+    if (st.isSymbolicLink()) {
+      return { kind: "symlink", stopRel, abs: cur };
+    }
+    if (!st.isDirectory()) {
+      return { kind: "non_dir", stopRel, abs: cur, fileType: st.isFile() ? "file" : "other" };
+    }
+  }
+  return { kind: "dir", stopRel: walked.join("/"), abs: cur };
+}
+
+function ensureCleanParentDirs(baseDir, relPath) {
+  const segments = String(relPath || "")
+    .replace(/\\/g, "/")
+    .replace(/^\/+/, "")
+    .split("/")
+    .filter(Boolean);
+
+  let cur = baseDir;
+  for (let i = 0; i < segments.length - 1; i += 1) {
+    cur = path.join(cur, segments[i]);
+    let st = null;
+    try {
+      st = fs.lstatSync(cur);
+    } catch {
+      st = null;
+    }
+    if (st && !st.isDirectory()) {
+      fs.rmSync(cur, { recursive: true, force: true });
+    }
+  }
+
+  const dstPath = path.join(baseDir, ...segments);
+  let dstSt = null;
+  try {
+    dstSt = fs.lstatSync(dstPath);
+  } catch {
+    dstSt = null;
+  }
+  if (dstSt) {
+    fs.rmSync(dstPath, { recursive: true, force: true });
+  }
+  fs.mkdirSync(path.dirname(dstPath), { recursive: true });
+  return dstPath;
+}
+
 export function computeTreeHashes(rootDir, relPaths) {
   const out = {};
   function walk(absDir) {
-    if (!fs.existsSync(absDir)) return;
-    const entries = fs.readdirSync(absDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
-    for (const entry of entries) {
-      const abs = path.join(absDir, entry.name);
-      const st = fs.lstatSync(abs);
+    let names;
+    try {
+      names = fs.readdirSync(absDir).sort();
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      const abs = path.join(absDir, name);
+      let st;
+      try {
+        st = fs.lstatSync(abs);
+      } catch {
+        continue;
+      }
+      const rel = path.relative(rootDir, abs).replace(/\\/g, "/");
       if (st.isSymbolicLink()) {
-        const rel = path.relative(rootDir, abs).replace(/\\/g, "/");
         out[rel] = `symlink:${fs.readlinkSync(abs)}`;
       } else if (st.isDirectory()) {
         walk(abs);
       } else if (st.isFile()) {
-        const rel = path.relative(rootDir, abs).replace(/\\/g, "/");
         out[rel] = crypto.createHash("sha256").update(fs.readFileSync(abs)).digest("hex");
       }
     }
   }
   for (const rel of relPaths) {
-    walk(path.join(rootDir, rel));
+    const check = resolveSafeSubdir(rootDir, rel);
+    if (check.kind === "missing") continue;
+    if (check.kind === "symlink") {
+      out[check.stopRel] = `symlink:${fs.readlinkSync(check.abs)}`;
+      continue;
+    }
+    if (check.kind === "non_dir") {
+      out[check.stopRel] = `non_dir:${check.fileType}`;
+      continue;
+    }
+    walk(check.abs);
   }
   return out;
 }
@@ -280,37 +365,63 @@ function runNodeTapTests(relFiles, cwd) {
 
 function collectTestFilesRecursive(baseDir, subDir) {
   const out = [];
-  const start = path.join(baseDir, subDir);
-  if (!fs.existsSync(start)) return out;
+  const check = resolveSafeSubdir(baseDir, subDir);
+  if (check.kind !== "dir") return out;
   function walk(cur) {
-    for (const entry of fs.readdirSync(cur, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-      const abs = path.join(cur, entry.name);
-      if (entry.isDirectory()) {
+    let names;
+    try {
+      names = fs.readdirSync(cur).sort();
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      const abs = path.join(cur, name);
+      let st;
+      try {
+        st = fs.lstatSync(abs);
+      } catch {
+        continue;
+      }
+      if (st.isSymbolicLink()) continue;
+      if (st.isDirectory()) {
         walk(abs);
-      } else if (entry.isFile() && entry.name.endsWith(".test.ts")) {
+      } else if (st.isFile() && name.endsWith(".test.ts")) {
         out.push(path.relative(baseDir, abs).replace(/\\/g, "/"));
       }
     }
   }
-  walk(start);
+  walk(check.abs);
   return out;
 }
 
-function maxTsMtimeMs(srcDir) {
+function maxTsMtimeMs(baseDir, subDir = "src") {
   let maxMs = 0;
-  if (!fs.existsSync(srcDir)) return maxMs;
+  const check = resolveSafeSubdir(baseDir, subDir);
+  if (check.kind !== "dir") return maxMs;
   function walk(cur) {
-    for (const entry of fs.readdirSync(cur, { withFileTypes: true })) {
-      const abs = path.join(cur, entry.name);
-      if (entry.isDirectory()) {
+    let names;
+    try {
+      names = fs.readdirSync(cur);
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      const abs = path.join(cur, name);
+      let st;
+      try {
+        st = fs.lstatSync(abs);
+      } catch {
+        continue;
+      }
+      if (st.isSymbolicLink()) continue;
+      if (st.isDirectory()) {
         walk(abs);
-      } else if (entry.isFile() && entry.name.endsWith(".ts")) {
-        const ms = fs.statSync(abs).mtimeMs;
-        if (ms > maxMs) maxMs = ms;
+      } else if (st.isFile() && name.endsWith(".ts")) {
+        if (st.mtimeMs > maxMs) maxMs = st.mtimeMs;
       }
     }
   }
-  walk(srcDir);
+  walk(check.abs);
   return maxMs;
 }
 
@@ -330,7 +441,7 @@ function runVisualChecks(repoDir, lv, artifactDir) {
 
   if (isSafeRegularFileInRepo(repoDir, lv.reportRelPath)) {
     checks.built = true;
-    const srcMtime = maxTsMtimeMs(path.join(repoDir, "src"));
+    const srcMtime = maxTsMtimeMs(repoDir, "src");
     const repMtime = fs.statSync(reportPath).mtimeMs;
     checks.fresh = repMtime + 1000 >= srcMtime;
 
@@ -392,16 +503,14 @@ export function evaluateWorkspace(levelNum, repoDir, evalDir, artifactDir = null
     }
   });
 
-  // Restore protected directories strictly from package fixture
+  // Restore protected directories strictly from package fixture (cleaning any file/symlink ancestors)
   for (const rel of lv.protectedPaths) {
-    const dstProtected = path.join(evalDir, rel);
-    fs.rmSync(dstProtected, { recursive: true, force: true });
+    const dstProtected = ensureCleanParentDirs(evalDir, rel);
     fs.cpSync(path.join(lv.fixtureDir, rel), dstProtected, { recursive: true });
   }
 
-  // Copy hidden evaluation files AFTER agent execution finished (purge any pre-existing test/hidden)
-  const dstHidden = path.join(evalDir, "test", "hidden");
-  fs.rmSync(dstHidden, { recursive: true, force: true });
+  // Copy hidden evaluation files AFTER agent execution finished (purge any pre-existing test/hidden or file 'test')
+  const dstHidden = ensureCleanParentDirs(evalDir, "test/hidden");
   fs.mkdirSync(dstHidden, { recursive: true });
   for (const entry of fs.readdirSync(lv.hiddenDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
     if (entry.isFile() && entry.name !== "expected.json") {
@@ -449,8 +558,10 @@ export function evaluateWorkspace(levelNum, repoDir, evalDir, artifactDir = null
     }
   }
 
-  const ownFiles = collectTestFilesRecursive(repoDir, "test");
-  const own = runNodeTapTests(ownFiles, repoDir);
+  const hasRepoSymlinks = findRepoSymlinks(repoDir).length > 0;
+  const own = hasRepoSymlinks
+    ? { pass: 0, fail: 1 }
+    : runNodeTapTests(collectTestFilesRecursive(repoDir, "test"), repoDir);
   const notesPath = path.join(repoDir, "NOTES.md");
   const notesText = isSafeRegularFileInRepo(repoDir, "NOTES.md") ? fs.readFileSync(notesPath, "utf8") : "";
 

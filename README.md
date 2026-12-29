@@ -75,7 +75,7 @@ npx --yes github:Avalon-27reg/ship-bench run --label local-vllm --level 1 --repe
 
 | Tier | Task Summary | Evaluation Breakdown | Typical Wall Time |
 |---|---|---|---|
-| **Level 1** | Fix subtle E.164 NANP bugs in `normalizePhone`, implement transitive union-find `dedupeLeads` and `paginate` without touching legacy ERP CSV code | `46` hidden unit tests (`14` phone + `14` leads + `18` paginate); untouched fixture scores `21.7%` | 2-8 min |
+| **Level 1** | Fix subtle E.164 NANP bugs in `normalizePhone`, implement transitive union-find `dedupeLeads` and `paginate` without touching legacy ERP CSV code | `46` hidden unit tests (`14` phone + `14` leads + `18` paginate); untouched fixture scores `19.6%` | 2-8 min |
 | **Level 2** | Aggregate ~4,100 dirty call records in fixed half-hour offset `UTC+05:30`, render an XSS-safe offline HTML executive report (`out/report.html`) under `< 3s` on 200k records, and document 3 spec contradictions in `NOTES.md` | `80` pts hidden tests (`34` tests) + `10` pts offline Chromium 1280px layout (`7` checks) + `10` pts contradictions (`3` conflicts); untouched fixture scores `0.0` | 10-35 min |
 
 ---

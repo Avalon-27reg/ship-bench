@@ -75,7 +75,7 @@ npx --yes github:Avalon-27reg/ship-bench run --label local-vllm --level 1 --repe
 
 | Nivel | Resumen de la Tarea | Desglose de Evaluación | Tiempo Típico |
 |---|---|---|---|
-| **Nivel 1** | Corregir errores sutiles NANP/E.164 en `normalizePhone`, implementar deduplicación transitiva union-find `dedupeLeads` y `paginate` sin alterar la exportación CSV heredada hacia ERP | `46` tests unitarios ocultos (`14` phone + `14` leads + `18` paginate); el `fixture` inicial obtiene `21.7%` | 2-8 min |
+| **Nivel 1** | Corregir errores sutiles NANP/E.164 en `normalizePhone`, implementar deduplicación transitiva union-find `dedupeLeads` y `paginate` sin alterar la exportación CSV heredada hacia ERP | `46` tests unitarios ocultos (`14` phone + `14` leads + `18` paginate); el `fixture` inicial obtiene `19.6%` | 2-8 min |
 | **Nivel 2** | Agregar ~4.100 registros sucios de llamadas en desplazamiento fijo de media hora `UTC+05:30`, renderizar un informe HTML ejecutivo offline libre de XSS (`out/report.html`) en `< 3s` sobre 200k registros y documentar 3 contradicciones en `NOTES.md` | `80` pts tests ocultos (`34` tests) + `10` pts diseño offline en Chromium 1280px (`7` chequeos) + `10` pts contradicciones (`3` conflictos); el `fixture` inicial obtiene `0.0` | 10-35 min |
 
 ---

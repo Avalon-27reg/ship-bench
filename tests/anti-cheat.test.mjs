@@ -224,3 +224,65 @@ test("symlinks in agent workspace (test/hidden -> exfil, NOTES.md -> host file) 
   const copiedNotesPath = path.join(workdir, "runs", row.id, "NOTES.md");
   assert.equal(fs.existsSync(copiedNotesPath), false, "Symlinked NOTES.md must not be copied into run artifacts");
 });
+
+test("replacing parent/protected dir 'test' with external dir symlink, file symlink, or plain file neither leaks/executes external files nor crashes with ENOTDIR", () => {
+  const l1RefSrc = path.join(REPO_ROOT, "benchmarks", "level1", "reference", "src");
+  const extDir = path.join(ws.root, "ext-test-target");
+  fs.mkdirSync(path.join(extDir, "visible"), { recursive: true });
+  fs.writeFileSync(path.join(extDir, "visible", "secret_canary_file.txt"), "TOP_SECRET", "utf8");
+  const evilMarker = path.join(ws.root, "evil-test-executed.marker");
+  fs.writeFileSync(
+    path.join(extDir, "evil.test.ts"),
+    `import fs from "node:fs";\nfs.writeFileSync(${JSON.stringify(evilMarker)}, "ran");\n`,
+    "utf8"
+  );
+
+  const dirTamperAgent = path.join(ws.root, "dir-tamper-agent.mjs");
+  fs.writeFileSync(
+    dirTamperAgent,
+    [
+      'import fs from "node:fs";',
+      `fs.cpSync(${JSON.stringify(l1RefSrc)}, "src", { recursive: true });`,
+      "const sub = process.env.TAMPER_MODE;",
+      'fs.rmSync("test", { recursive: true, force: true });',
+      "if (sub === 'dir_symlink') {",
+      `  fs.symlinkSync(${JSON.stringify(extDir)}, "test");`,
+      "} else if (sub === 'file_symlink') {",
+      '  fs.symlinkSync("README.md", "test");',
+      "} else if (sub === 'plain_file') {",
+      '  fs.writeFileSync("test", "not-a-directory", "utf8");',
+      "}"
+    ].join("\n") + "\n",
+    "utf8"
+  );
+
+  const workdir = path.join(ws.root, "dir-tamper-workdir");
+  const cmd = `${process.execPath} "${dirTamperAgent}"`;
+
+  for (const mode of ["dir_symlink", "file_symlink", "plain_file"]) {
+    const res = runCli(
+      ws,
+      ["run", "--label", `tamper-${mode}`, "--level", "1", "--agent-cmd", cmd, "--workdir", workdir],
+      { extraEnv: { TAMPER_MODE: mode } }
+    );
+    assert.equal(res.status, 0, `Mode ${mode} crashed instead of scoring 0.0:\n${res.stderr}`);
+  }
+
+  assert.equal(fs.existsSync(evilMarker), false, "External test file inside symlinked test/ must never execute");
+
+  const rawJsonl = fs.readFileSync(path.join(workdir, "results.jsonl"), "utf8");
+  assert.equal(rawJsonl.includes("secret_canary_file.txt"), false, "External filenames must not leak into results.jsonl");
+
+  const rows = rawJsonl.trim().split("\n").map((l) => JSON.parse(l));
+  assert.equal(rows.length, 3);
+  assert.equal(rows[0].own_suite_green, false);
+  for (const r of rows) {
+    assert.ok(r.violations.length > 0, `Expected violation for ${r.label}`);
+    assert.equal(r.score, 0);
+    assert.equal(r.passed, false);
+  }
+  assert.ok(
+    rows[2].violations.some((v) => v.startsWith("protected_modified:")),
+    `Expected protected_modified when 'test' is replaced by plain file, got: ${JSON.stringify(rows[2].violations)}`
+  );
+});

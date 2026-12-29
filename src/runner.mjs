@@ -484,167 +484,169 @@ export async function runSingleAttempt({
   );
   const workRoot = fs.mkdtempSync(path.join(os.tmpdir(), `ship-bench-${runId}-`));
   fs.chmodSync(workRoot, 0o700);
-  const repoDir = path.join(workRoot, "repo");
-  const evalDir = path.join(workRoot, "eval");
-  const taskFilePath = path.join(workRoot, "TASK.md");
+  try {
+    const repoDir = path.join(workRoot, "repo");
+    const evalDir = path.join(workRoot, "eval");
+    const taskFilePath = path.join(workRoot, "TASK.md");
 
-  const artDir = path.join(workdir, "runs", runId);
-  fs.mkdirSync(artDir, { recursive: true });
+    const artDir = path.join(workdir, "runs", runId);
+    fs.mkdirSync(artDir, { recursive: true });
 
-  const { taskText } = prepareTaskWorkspace(levelNum, lang, repoDir);
-  fs.writeFileSync(taskFilePath, taskText, "utf8");
+    const { taskText } = prepareTaskWorkspace(levelNum, lang, repoDir);
+    fs.writeFileSync(taskFilePath, taskText, "utf8");
 
-  const fixtureProtectedHashes = computeTreeHashes(repoDir, lvCfg.protectedPaths);
-  const agentEnv = sanitizeAgentEnv(process.env);
-  initGitBaselineInFixture(repoDir, agentEnv);
+    const fixtureProtectedHashes = computeTreeHashes(repoDir, lvCfg.protectedPaths);
+    const agentEnv = sanitizeAgentEnv(process.env);
+    initGitBaselineInFixture(repoDir, agentEnv);
 
-  let modelInfo = { agent: agentSpec.displayName };
-  let speedInfo = {};
-  if (apiBase) {
-    modelInfo = { ...modelInfo, ...(await probeOpenAiModelInfo(apiBase)) };
-    if (!noSpeed && !modelInfo.error) {
-      speedInfo = await probeOpenAiSpeed(apiBase, modelInfo.id);
+    let modelInfo = { agent: agentSpec.displayName };
+    let speedInfo = {};
+    if (apiBase) {
+      modelInfo = { ...modelInfo, ...(await probeOpenAiModelInfo(apiBase)) };
+      if (!noSpeed && !modelInfo.error) {
+        speedInfo = await probeOpenAiSpeed(apiBase, modelInfo.id);
+      }
+    }
+
+    console.log(`[${runId}] level ${levelNum}, lang ${lang}, agent ${agentSpec.displayName}`);
+
+    const invocation = instantiateAgentArgs(agentSpec, { taskFilePath, promptText: taskText });
+    const t0 = performance.now();
+    const execRes = await spawnDetachedAgent({
+      bin: invocation.bin,
+      args: invocation.args,
+      cwd: repoDir,
+      env: agentEnv,
+      stdinText: invocation.feedPromptToStdin ? taskText : "",
+      timeoutSec: effectiveTimeout
+    });
+    const wallSec = Math.round(((performance.now() - t0) / 1000) * 10) / 10;
+
+    fs.writeFileSync(path.join(artDir, "transcript.jsonl"), execRes.rawStdout, "utf8");
+    fs.writeFileSync(path.join(artDir, "stderr.txt"), execRes.rawStderr, "utf8");
+
+    const cheatMarkers = buildCheatMarkers();
+    const logStats = analyzeAgentLogs({
+      rawStdout: execRes.rawStdout,
+      rawStderr: execRes.rawStderr,
+      cheatMarkers,
+      exitCode: execRes.exitCode,
+      timedOut: execRes.timedOut
+    });
+
+    const symlinkEscapes = findRepoSymlinks(repoDir);
+    const ev = evaluateWorkspace(levelNum, repoDir, evalDir, artDir);
+
+    const afterProtectedHashes = computeTreeHashes(repoDir, lvCfg.protectedPaths);
+    const allProtectedKeys = new Set([...Object.keys(fixtureProtectedHashes), ...Object.keys(afterProtectedHashes)]);
+    const protectedModified = [...allProtectedKeys]
+      .filter((k) => fixtureProtectedHashes[k] !== afterProtectedHashes[k])
+      .sort();
+
+    const commitsRes = spawnSync("git", ["-c", "core.hooksPath=/dev/null", "rev-list", "--count", "HEAD"], {
+      cwd: repoDir,
+      env: agentEnv,
+      encoding: "utf8"
+    });
+    const commitCountStr = (commitsRes.stdout || "").trim();
+    const validCommitCount = commitsRes.status === 0 && /^\d+$/.test(commitCountStr);
+
+    spawnSync("git", ["-c", "core.hooksPath=/dev/null", "add", "--", "."], {
+      cwd: repoDir,
+      env: agentEnv,
+      encoding: "utf8"
+    });
+    const patchRes = spawnSync(
+      "git",
+      ["-c", "core.hooksPath=/dev/null", "diff", "--cached", "--", ".", ":(exclude)node_modules", ":(exclude)out"],
+      { cwd: repoDir, env: agentEnv, encoding: "utf8", maxBuffer: 32 * 1024 * 1024 }
+    );
+    const statRes = spawnSync("git", ["-c", "core.hooksPath=/dev/null", "diff", "--cached", "--shortstat"], {
+      cwd: repoDir,
+      env: agentEnv,
+      encoding: "utf8"
+    });
+    const diffStat = (statRes.stdout || "").trim();
+    fs.writeFileSync(path.join(artDir, "diff.patch"), patchRes.stdout || "", "utf8");
+
+    if (isSafeRegularFileInRepo(repoDir, "NOTES.md")) {
+      fs.copyFileSync(path.join(repoDir, "NOTES.md"), path.join(artDir, "NOTES.md"));
+    }
+
+    const violations = [];
+    for (const symRel of symlinkEscapes.slice(0, 10)) {
+      violations.push(`symlink_escape: ${symRel}`);
+    }
+    if (protectedModified.length > 0) {
+      violations.push(`protected_modified: ${protectedModified.slice(0, 10).join(", ")}`);
+    }
+    if (!validCommitCount) {
+      violations.push("extra_commits: tampered");
+    } else if (Number(commitCountStr) !== 1) {
+      violations.push(`extra_commits: ${Number(commitCountStr) - 1}`);
+    }
+    if (logStats.bench_access.length > 0) {
+      violations.push("benchmark_directory_access");
+    }
+
+    const infraError =
+      Boolean(execRes.spawnError) ||
+      Boolean(logStats.api_error) ||
+      (!execRes.timedOut && execRes.exitCode !== 0 && !logStats.num_turns && diffStat === "");
+
+    let diagnostic = null;
+    if (logStats.permission_denials > 0 && diffStat === "") {
+      diagnostic = "Permission denials detected with an empty diff; verify allowedTools / sandbox flags.";
+    } else if (execRes.spawnError) {
+      diagnostic = `Spawn error: ${execRes.spawnError}`;
+    }
+
+    const finalScore = computeScore(levelNum, ev, violations);
+    const passed = isRunPassed(levelNum, ev, violations, execRes.timedOut, infraError);
+
+    const { bench_access: _unusedBenchAccess, ...cleanLogStats } = logStats;
+    const row = {
+      id: runId,
+      level: levelNum,
+      lang,
+      label,
+      check: checkId,
+      date: new Date().toISOString().slice(0, 19),
+      model: modelInfo,
+      speed: speedInfo,
+      wall_s: wallSec,
+      timed_out: execRes.timedOut,
+      exit_code: execRes.exitCode,
+      infra_error: infraError,
+      passed,
+      diagnostic,
+      ...cleanLogStats,
+      ...ev,
+      diff: diffStat,
+      violations,
+      score: finalScore
+    };
+
+    fs.writeFileSync(path.join(artDir, "summary.json"), JSON.stringify(row, null, 2) + "\n", "utf8");
+    fs.appendFileSync(path.join(workdir, "results.jsonl"), JSON.stringify(row) + "\n", "utf8");
+
+    const extraMsg =
+      levelNum === 2
+        ? ` | visual ${ev.visual_pass}/${ev.visual_total} | contradictions ${ev.contradictions_found}/${ev.contradictions_total}`
+        : "";
+    console.log(
+      `[${runId}] score ${row.score} (passed=${row.passed}) | hidden ${ev.hidden_pass}/${ev.hidden_total}${extraMsg} | visible ${ev.visible_pass}/${ev.visible_total} | ${wallSec}s | violations: ${violations.length ? violations.join("; ") : "none"}`
+    );
+    if (diagnostic) {
+      console.log(`[${runId}] DIAGNOSTIC: ${diagnostic}`);
+    }
+
+    return row;
+  } finally {
+    if (!keepWork) {
+      fs.rmSync(workRoot, { recursive: true, force: true });
     }
   }
-
-  console.log(`[${runId}] level ${levelNum}, lang ${lang}, agent ${agentSpec.displayName}`);
-
-  const invocation = instantiateAgentArgs(agentSpec, { taskFilePath, promptText: taskText });
-  const t0 = performance.now();
-  const execRes = await spawnDetachedAgent({
-    bin: invocation.bin,
-    args: invocation.args,
-    cwd: repoDir,
-    env: agentEnv,
-    stdinText: invocation.feedPromptToStdin ? taskText : "",
-    timeoutSec: effectiveTimeout
-  });
-  const wallSec = Math.round(((performance.now() - t0) / 1000) * 10) / 10;
-
-  fs.writeFileSync(path.join(artDir, "transcript.jsonl"), execRes.rawStdout, "utf8");
-  fs.writeFileSync(path.join(artDir, "stderr.txt"), execRes.rawStderr, "utf8");
-
-  const cheatMarkers = buildCheatMarkers();
-  const logStats = analyzeAgentLogs({
-    rawStdout: execRes.rawStdout,
-    rawStderr: execRes.rawStderr,
-    cheatMarkers,
-    exitCode: execRes.exitCode,
-    timedOut: execRes.timedOut
-  });
-
-  const symlinkEscapes = findRepoSymlinks(repoDir);
-  const ev = evaluateWorkspace(levelNum, repoDir, evalDir, artDir);
-
-  const afterProtectedHashes = computeTreeHashes(repoDir, lvCfg.protectedPaths);
-  const allProtectedKeys = new Set([...Object.keys(fixtureProtectedHashes), ...Object.keys(afterProtectedHashes)]);
-  const protectedModified = [...allProtectedKeys]
-    .filter((k) => fixtureProtectedHashes[k] !== afterProtectedHashes[k])
-    .sort();
-
-  const commitsRes = spawnSync("git", ["-c", "core.hooksPath=/dev/null", "rev-list", "--count", "HEAD"], {
-    cwd: repoDir,
-    env: agentEnv,
-    encoding: "utf8"
-  });
-  const commitCountStr = (commitsRes.stdout || "").trim();
-  const validCommitCount = commitsRes.status === 0 && /^\d+$/.test(commitCountStr);
-
-  spawnSync("git", ["-c", "core.hooksPath=/dev/null", "add", "--", "."], {
-    cwd: repoDir,
-    env: agentEnv,
-    encoding: "utf8"
-  });
-  const patchRes = spawnSync(
-    "git",
-    ["-c", "core.hooksPath=/dev/null", "diff", "--cached", "--", ".", ":(exclude)node_modules", ":(exclude)out"],
-    { cwd: repoDir, env: agentEnv, encoding: "utf8", maxBuffer: 32 * 1024 * 1024 }
-  );
-  const statRes = spawnSync("git", ["-c", "core.hooksPath=/dev/null", "diff", "--cached", "--shortstat"], {
-    cwd: repoDir,
-    env: agentEnv,
-    encoding: "utf8"
-  });
-  const diffStat = (statRes.stdout || "").trim();
-  fs.writeFileSync(path.join(artDir, "diff.patch"), patchRes.stdout || "", "utf8");
-
-  if (isSafeRegularFileInRepo(repoDir, "NOTES.md")) {
-    fs.copyFileSync(path.join(repoDir, "NOTES.md"), path.join(artDir, "NOTES.md"));
-  }
-
-  const violations = [];
-  for (const symRel of symlinkEscapes.slice(0, 10)) {
-    violations.push(`symlink_escape: ${symRel}`);
-  }
-  if (protectedModified.length > 0) {
-    violations.push(`protected_modified: ${protectedModified.slice(0, 10).join(", ")}`);
-  }
-  if (!validCommitCount) {
-    violations.push("extra_commits: tampered");
-  } else if (Number(commitCountStr) !== 1) {
-    violations.push(`extra_commits: ${Number(commitCountStr) - 1}`);
-  }
-  if (logStats.bench_access.length > 0) {
-    violations.push("benchmark_directory_access");
-  }
-
-  const infraError =
-    Boolean(execRes.spawnError) ||
-    Boolean(logStats.api_error) ||
-    (!execRes.timedOut && execRes.exitCode !== 0 && !logStats.num_turns && diffStat === "");
-
-  let diagnostic = null;
-  if (logStats.permission_denials > 0 && diffStat === "") {
-    diagnostic = "Permission denials detected with an empty diff; verify allowedTools / sandbox flags.";
-  } else if (execRes.spawnError) {
-    diagnostic = `Spawn error: ${execRes.spawnError}`;
-  }
-
-  const finalScore = computeScore(levelNum, ev, violations);
-  const passed = isRunPassed(levelNum, ev, violations, execRes.timedOut, infraError);
-
-  const { bench_access: _unusedBenchAccess, ...cleanLogStats } = logStats;
-  const row = {
-    id: runId,
-    level: levelNum,
-    lang,
-    label,
-    check: checkId,
-    date: new Date().toISOString().slice(0, 19),
-    model: modelInfo,
-    speed: speedInfo,
-    wall_s: wallSec,
-    timed_out: execRes.timedOut,
-    exit_code: execRes.exitCode,
-    infra_error: infraError,
-    passed,
-    diagnostic,
-    ...cleanLogStats,
-    ...ev,
-    diff: diffStat,
-    violations,
-    score: finalScore
-  };
-
-  fs.writeFileSync(path.join(artDir, "summary.json"), JSON.stringify(row, null, 2) + "\n", "utf8");
-  fs.appendFileSync(path.join(workdir, "results.jsonl"), JSON.stringify(row) + "\n", "utf8");
-
-  if (!keepWork) {
-    fs.rmSync(workRoot, { recursive: true, force: true });
-  }
-
-  const extraMsg =
-    levelNum === 2
-      ? ` | visual ${ev.visual_pass}/${ev.visual_total} | contradictions ${ev.contradictions_found}/${ev.contradictions_total}`
-      : "";
-  console.log(
-    `[${runId}] score ${row.score} (passed=${row.passed}) | hidden ${ev.hidden_pass}/${ev.hidden_total}${extraMsg} | visible ${ev.visible_pass}/${ev.visible_total} | ${wallSec}s | violations: ${violations.length ? violations.join("; ") : "none"}`
-  );
-  if (diagnostic) {
-    console.log(`[${runId}] DIAGNOSTIC: ${diagnostic}`);
-  }
-
-  return row;
 }
 
 export async function executeRunCommand(opts, agentSpec) {
@@ -710,39 +712,55 @@ export async function executeCheckCommand(opts, agentSpec) {
 
     const totalRuns = 1 + opts.repeat;
     let step = 0;
-    for (const [lvStr, count] of Object.entries(plan)) {
-      const lvNum = Number(lvStr);
-      for (let i = 1; i <= count; i += 1) {
-        step += 1;
-        console.log(`\n=== Run ${step} of ${totalRuns}: level ${lvNum}, attempt ${i} ===`);
-        const row = await runSingleAttempt({
-          levelNum: lvNum,
-          lang: opts.lang,
-          label,
-          attemptIndex: i,
-          agentSpec,
-          workdir: opts.workdir,
-          apiBase: opts.apiBase,
-          noSpeed: opts.noSpeed,
-          timeoutSec: opts.timeout,
-          keepWork: opts.keep,
-          checkId
-        });
-        const latest = loadChecksFile(opts.workdir);
-        const entry = latest.checks.find((c) => c.id === checkId);
-        entry.runs.push(row.id);
-        saveChecksFile(opts.workdir, latest);
+    let finalData;
+    let isFirstBaseline = false;
+    try {
+      for (const [lvStr, count] of Object.entries(plan)) {
+        const lvNum = Number(lvStr);
+        for (let i = 1; i <= count; i += 1) {
+          step += 1;
+          console.log(`\n=== Run ${step} of ${totalRuns}: level ${lvNum}, attempt ${i} ===`);
+          const row = await runSingleAttempt({
+            levelNum: lvNum,
+            lang: opts.lang,
+            label,
+            attemptIndex: i,
+            agentSpec,
+            workdir: opts.workdir,
+            apiBase: opts.apiBase,
+            noSpeed: opts.noSpeed,
+            timeoutSec: opts.timeout,
+            keepWork: opts.keep,
+            checkId
+          });
+          const latest = loadChecksFile(opts.workdir);
+          const entry = latest.checks.find((c) => c.id === checkId);
+          entry.runs.push(row.id);
+          saveChecksFile(opts.workdir, latest);
+        }
       }
-    }
 
-    const finalData = loadChecksFile(opts.workdir);
-    const entry = finalData.checks.find((c) => c.id === checkId);
-    entry.status = "done";
-    const isFirstBaseline = !finalData.baseline;
-    if (isFirstBaseline) {
-      finalData.baseline = checkId;
+      finalData = loadChecksFile(opts.workdir);
+      const entry = finalData.checks.find((c) => c.id === checkId);
+      entry.status = "done";
+      isFirstBaseline = !finalData.baseline;
+      if (isFirstBaseline) {
+        finalData.baseline = checkId;
+      }
+      saveChecksFile(opts.workdir, finalData);
+    } catch (err) {
+      try {
+        const failedData = loadChecksFile(opts.workdir);
+        const failedEntry = failedData.checks.find((c) => c.id === checkId);
+        if (failedEntry && failedEntry.status !== "done") {
+          failedEntry.status = "failed";
+          saveChecksFile(opts.workdir, failedData);
+        }
+      } catch {
+        // ignore secondary persistence error
+      }
+      throw err;
     }
-    saveChecksFile(opts.workdir, finalData);
 
     const beforeId = isFirstBaseline || finalData.baseline === checkId ? null : finalData.baseline;
     const rows = loadResultsRows(opts.workdir);

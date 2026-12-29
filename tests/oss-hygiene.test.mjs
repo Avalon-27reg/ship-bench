@@ -73,6 +73,8 @@ test("repository i18n, typography, de-anonymization, and 4-language showcase inv
     assert.match(text, /npx --yes github:Avalon-27reg\/ship-bench/);
     assert.match(text, /agy --mode auto -p \{prompt\}/, `${name} must use exact agy -p {prompt} flag`);
     assert.match(text, /opencode run -- \{prompt\}/, `${name} must use exact opencode run -- {prompt} flag`);
+    assert.match(text, /19[.,]6%/, `${name} must document exact 19.6% untouched Level 1 fixture score`);
+    assert.doesNotMatch(text, /21[.,]7%/, `${name} must not contain stale 21.7% fixture score`);
     assert.doesNotMatch(text, /npx(?:\s+--yes)?\s+ship-bench\b/, `${name} must not advertise bare npx ship-bench`);
     assert.doesNotMatch(
       text,

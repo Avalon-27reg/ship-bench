@@ -75,7 +75,7 @@ npx --yes github:Avalon-27reg/ship-bench run --label local-vllm --level 1 --repe
 
 | 层级 | 任务概要 | 评分构成 | 典型耗时 |
 |---|---|---|---|
-| **Level 1** | 修复 `normalizePhone` 中的 NANP/E.164 边界缺陷，实现并查集传递去重 `dedupeLeads` 与严格分页 `paginate`，且不破坏遗留 ERP CSV 导出 | `46` 项隐藏单元测试（`14` phone + `14` leads + `18` paginate）；未修改 `fixture` 得分为 `21.7%` | 2-8 分钟 |
+| **Level 1** | 修复 `normalizePhone` 中的 NANP/E.164 边界缺陷，实现并查集传递去重 `dedupeLeads` 与严格分页 `paginate`，且不破坏遗留 ERP CSV 导出 | `46` 项隐藏单元测试（`14` phone + `14` leads + `18` paginate）；未修改 `fixture` 得分为 `19.6%` | 2-8 分钟 |
 | **Level 2** | 在固定半小时偏移时区 `UTC+05:30` 下聚合约 4,100 条脏话单，生成防 XSS 离线 HTML 高管报表（`out/report.html`），满足 20 万条记录 `< 3s` 性能门禁并在 `NOTES.md` 记录 3 处规范冲突 | `80` 分隐藏测试（`34` 项）+ `10` 分离线 Chromium 1280px 排版（`7` 项校验）+ `10` 分冲突说明（`3` 处冲突）；未修改 `fixture` 得分为 `0.0` | 10-35 分钟 |
 
 ---

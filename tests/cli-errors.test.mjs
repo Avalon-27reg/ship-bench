@@ -119,6 +119,32 @@ test("baseline and compare reject incomplete checks (status !== 'done') with exi
   assertCleanStderrNoStack(cAutoBaseRes.stderr);
 });
 
+test("mid-check failure marks check status as 'failed' in checks.json and leaves 0 orphaned ship-bench-* dirs in TMPDIR", () => {
+  const dedicatedTmp = path.join(ws.root, "isolated-tmp");
+  fs.mkdirSync(dedicatedTmp, { recursive: true });
+
+  const noopAgent = path.join(ws.root, "noop-check.mjs");
+  fs.writeFileSync(noopAgent, "process.exit(0);\n", "utf8");
+
+  const workdir = path.join(ws.root, "crash-check-workdir");
+  // Pre-create results.jsonl as a directory so appendFileSync throws EISDIR mid-run after workRoot creation
+  fs.mkdirSync(path.join(workdir, "results.jsonl"), { recursive: true });
+
+  const res = runCli(
+    ws,
+    ["check", "--label", "crash-test", "--repeat", "1", "--agent-cmd", `${process.execPath} "${noopAgent}"`, "--workdir", workdir],
+    { extraEnv: { TMPDIR: dedicatedTmp } }
+  );
+  assert.equal(res.status, 1, "Expected exit 1 on mid-check filesystem error");
+
+  const checksData = JSON.parse(fs.readFileSync(path.join(workdir, "checks.json"), "utf8"));
+  assert.equal(checksData.checks.length, 1);
+  assert.equal(checksData.checks[0].status, "failed", "Aborted check must transition status from 'running' to 'failed'");
+
+  const leakedTmpEntries = fs.readdirSync(dedicatedTmp).filter((name) => name.startsWith("ship-bench-"));
+  assert.deepEqual(leakedTmpEntries, [], "workRoot in TMPDIR must be cleaned up in finally block on error");
+});
+
 test("--preset claude streams TASK.md via stdin, parses stream-json, and flags permission_denials on empty diff", () => {
   const binDir = path.join(ws.root, "fake-claude-bin");
   fs.mkdirSync(binDir, { recursive: true });

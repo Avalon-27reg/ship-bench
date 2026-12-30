@@ -52,5 +52,8 @@ const { chromium } = require("playwright");
       await browser.close().catch(() => {});
     }
   }
+  if (!out.ok) {
+    process.exitCode = 1;
+  }
   console.log(JSON.stringify(out));
 })();

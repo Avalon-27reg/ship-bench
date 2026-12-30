@@ -3,6 +3,25 @@ import fs from "node:fs";
 import path from "node:path";
 import { SHOT_SCRIPT, computePassAtK } from "./evaluate.mjs";
 import { PACKAGE_ROOT, formatMetricValue, formatTemplate, loadUiMessages } from "./i18n.mjs";
+import { CliRuntimeError } from "./presets.mjs";
+
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+export function writeFileAtomic(targetPath, content) {
+  fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+  const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    fs.writeFileSync(tmpPath, content, "utf8");
+    fs.renameSync(tmpPath, targetPath);
+  } catch (err) {
+    try {
+      fs.unlinkSync(tmpPath);
+    } catch {
+      // ignore missing tmp file on write failure
+    }
+    throw err;
+  }
+}
 
 export function isSafeRunId(rid) {
   return (
@@ -119,11 +138,8 @@ export function buildSummaryPayload({ runs, currentCheckId = null, baselineCheck
 }
 
 export function writeWorkdirSummary(workdir, payload) {
-  fs.mkdirSync(workdir, { recursive: true });
   const summaryPath = path.join(workdir, "summary.json");
-  const tmpPath = `${summaryPath}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(payload, null, 2) + "\n", "utf8");
-  fs.renameSync(tmpPath, summaryPath);
+  writeFileAtomic(summaryPath, JSON.stringify(payload, null, 2) + "\n");
   return summaryPath;
 }
 
@@ -462,17 +478,71 @@ ${sections.join("")}
 
   const compareHtmlPath = path.join(workdir, "compare.html");
   const comparePngPath = path.join(workdir, "compare.png");
-  fs.writeFileSync(compareHtmlPath, htmlDoc, "utf8");
+  const tmpPngPath = path.join(workdir, `compare.${process.pid}.${Date.now()}.tmp.png`);
+  writeFileAtomic(compareHtmlPath, htmlDoc);
 
-  const shotRes = spawnSync(process.execPath, [SHOT_SCRIPT, path.resolve(compareHtmlPath), path.resolve(comparePngPath)], {
+  const shotRes = spawnSync(process.execPath, [SHOT_SCRIPT, path.resolve(compareHtmlPath), path.resolve(tmpPngPath)], {
     cwd: workdir,
     encoding: "utf8",
     timeout: 120_000,
     env: process.env
   });
 
-  if (shotRes.status !== 0 || !fs.existsSync(comparePngPath)) {
-    verdictLines.push(`(compare.png screenshot failed: ${(shotRes.stderr || shotRes.stdout || "").slice(0, 200)})`);
+  let parsedShot = null;
+  const lastShotLine = (shotRes.stdout || "").trim().split(/\r?\n/).pop() || "";
+  if (lastShotLine) {
+    try {
+      parsedShot = JSON.parse(lastShotLine);
+    } catch {
+      parsedShot = null;
+    }
+  }
+
+  let validPng = false;
+  const tmpExists = fs.existsSync(tmpPngPath);
+  if (tmpExists) {
+    try {
+      const pngBuf = fs.readFileSync(tmpPngPath);
+      validPng = pngBuf.length >= 8 && pngBuf.subarray(0, 8).equals(PNG_SIGNATURE);
+    } catch {
+      validPng = false;
+    }
+  }
+
+  const cleanupFailedPng = () => {
+    try {
+      fs.unlinkSync(tmpPngPath);
+    } catch {
+      // ignore missing tmp screenshot
+    }
+    try {
+      fs.unlinkSync(comparePngPath);
+    } catch {
+      // ignore missing stale compare.png
+    }
+  };
+
+  if (shotRes.error || shotRes.status !== 0 || parsedShot?.ok !== true || !validPng) {
+    const reason =
+      parsedShot?.error ||
+      (shotRes.error ? shotRes.error.message : "") ||
+      (shotRes.stderr || "").trim() ||
+      (shotRes.stdout || "").trim() ||
+      (tmpExists && !validPng ? "invalid PNG signature" : "") ||
+      `shot.cjs exited with code ${shotRes.status}`;
+    cleanupFailedPng();
+    throw new CliRuntimeError(
+      `Failed to render scorecard PNG (${comparePngPath}): ${String(reason).slice(0, 300)}`
+    );
+  }
+
+  try {
+    fs.renameSync(tmpPngPath, comparePngPath);
+  } catch (renameErr) {
+    cleanupFailedPng();
+    throw new CliRuntimeError(
+      `Failed to finalize scorecard PNG (${comparePngPath}): ${renameErr instanceof Error ? renameErr.message : String(renameErr)}`
+    );
   }
 
   return {
@@ -519,15 +589,14 @@ export function buildGalleryFile({ workdir, rows, level = 2, lang = "en" }) {
 
   const galleryPath = path.join(workdir, "gallery.html");
   const fontCss = getInlineFontCss();
-  fs.writeFileSync(
+  writeFileAtomic(
     galleryPath,
     `<!DOCTYPE html><html lang="${e(ui.htmlLang)}"><head><meta charset="utf-8"><title>${e(ui.galleryTitle)}</title>` +
       `<style>${fontCss}body{font:14px/1.4 "Montserrat",system-ui,sans-serif;margin:24px;background:#f4f5f7;color:#1d2433}` +
       `.row{display:flex;gap:16px;overflow-x:auto;align-items:flex-start;padding-bottom:12px}` +
       `figure{margin:0;flex:0 0 520px;background:#fff;border:1px solid #dde1e8;border-radius:8px;padding:10px}` +
       `figcaption{margin-bottom:8px}img{width:100%;border:1px solid #e3e6ec}.bad{color:#a12a2a}</style></head><body>` +
-      `<h1>${e(ui.galleryTitle)}</h1><p>${e(ui.gallerySubtitle)}</p>${blocks.join("")}</body></html>\n`,
-    "utf8"
+      `<h1>${e(ui.galleryTitle)}</h1><p>${e(ui.gallerySubtitle)}</p>${blocks.join("")}</body></html>\n`
   );
   return galleryPath;
 }

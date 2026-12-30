@@ -335,3 +335,71 @@ test("--api-base queries /models and speed ONLY when explicitly supplied", async
     server.close();
   }
 });
+
+test("slugify sanitizes multi-dot and leading/trailing dot labels ('v1..v2', '...', '..test') so report.png renders in compare and gallery", async () => {
+  const { isSafeRunId } = await import(path.join(REPO_ROOT, "src", "compare.mjs"));
+  const runnerMod = await import(path.join(REPO_ROOT, "src", "runner.mjs"));
+  assert.equal(typeof runnerMod.slugify, "function", "Expected slugify to be exported from src/runner.mjs");
+  for (const rawLabel of ["v1..v2", "...", "..test", "test..", ".", ".hidden..tag."]) {
+    const slug = runnerMod.slugify(rawLabel);
+    assert.equal(slug.includes(".."), false, `slugify(${JSON.stringify(rawLabel)}) produced '..': ${slug}`);
+    assert.equal(isSafeRunId(slug), true, `slugify(${JSON.stringify(rawLabel)}) -> ${slug} failed isSafeRunId`);
+    assert.equal(isSafeRunId(`20261230-120000-L2-${slug}-1`), true);
+  }
+
+  const l2RefSrc = path.join(REPO_ROOT, "benchmarks", "level2", "reference", "src");
+  const l2RefNotes = path.join(REPO_ROOT, "benchmarks", "level2", "reference", "NOTES.md");
+  const l2Agent = path.join(ws.root, "l2-dotlabel-agent.mjs");
+  fs.writeFileSync(
+    l2Agent,
+    [
+      'import { spawnSync } from "node:child_process";',
+      'import fs from "node:fs";',
+      `fs.cpSync(${JSON.stringify(l2RefSrc)}, "src", { recursive: true });`,
+      `fs.copyFileSync(${JSON.stringify(l2RefNotes)}, "NOTES.md");`,
+      'spawnSync("npm", ["run", "-s", "report"], { stdio: "inherit" });'
+    ].join("\n") + "\n",
+    "utf8"
+  );
+
+  const workdir = path.join(ws.root, "dot-label-workdir");
+  const runRes = runCli(ws, [
+    "run",
+    "--label",
+    "v1..v2",
+    "--level",
+    "2",
+    "--repeat",
+    "1",
+    "--agent-cmd",
+    `${process.execPath} "${l2Agent}"`,
+    "--workdir",
+    workdir
+  ]);
+  assert.equal(runRes.status, 0, `run --label v1..v2 failed:\n${runRes.stderr}`);
+  const row = JSON.parse(fs.readFileSync(path.join(workdir, "results.jsonl"), "utf8").trim());
+  assert.equal(isSafeRunId(row.id), true, `Generated runId ${row.id} must pass isSafeRunId`);
+  assert.equal(fs.existsSync(path.join(workdir, "runs", row.id, "report.png")), true);
+
+  const galRes = runCli(ws, ["gallery", "--level", "2", "--workdir", workdir]);
+  assert.equal(galRes.status, 0, `gallery failed for --label v1..v2:\n${galRes.stderr}`);
+  const galleryHtml = fs.readFileSync(path.join(workdir, "gallery.html"), "utf8");
+  assert.ok(galleryHtml.includes(`runs/${row.id}/report.png`), "gallery.html must include screenshot for --label v1..v2");
+
+  fs.writeFileSync(
+    path.join(workdir, "checks.json"),
+    JSON.stringify(
+      {
+        baseline: "chk-dot",
+        checks: [{ id: "chk-dot", label: row.label, status: "done", date: "2026-12-30T02:00:00", runs: [row.id] }]
+      },
+      null,
+      2
+    ) + "\n",
+    "utf8"
+  );
+  const cmpRes = runCli(ws, ["compare", "--workdir", workdir]);
+  assert.equal(cmpRes.status, 0, `compare failed for --label v1..v2:\n${cmpRes.stderr}`);
+  const compareHtml = fs.readFileSync(path.join(workdir, "compare.html"), "utf8");
+  assert.ok(compareHtml.includes(`runs/${row.id}/report.png`), "compare.html must include screenshot for --label v1..v2");
+});

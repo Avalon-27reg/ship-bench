@@ -103,9 +103,9 @@ ShipBench forma parte de una línea de productos open-source para ingeniería de
 | **[ShipSense](https://github.com/Avalon-27reg/shipsense)** | Toolkit CLI sin dependencias, 66 reglas de producción, guardianes mecánicos de código y 19 skills portátiles | Disponible (MIT) |
 | **[ShipQueue](https://github.com/Avalon-27reg/shipqueue)** | Arnés autónomo multimodelo y cola de entregas que ejecuta planes auditados con ShipSense | Disponible (MIT) |
 | **ShipBench** | Benchmark visual en TypeScript de dos niveles con tests ocultos, verificación offline en Playwright y tarjetas Antes/Después | Este repositorio (MIT) |
-| **Founder-Mastery** | Consejo asesor para fundadores fuera del código (copywriting, visibilidad GEO/IA, gestión, RR. HH., operaciones de servicio, finanzas) y paquete `.docx` de entrega | Herramienta complementaria |
-| **ShipGraphic** | CLI sin dependencias para generar infografías vectoriales SVG, HTML y PNG desde un DSL de texto compacto | Herramienta complementaria |
-| **Local-Agent-Kit** | Puentes de infraestructura para agentes locales con vLLM/Qwen (límite multimodal de imágenes, proxy de cabeceras y mando móvil en Telegram con voz e hilos) | Herramienta complementaria |
+| **[Founder-Mastery](https://github.com/Avalon-27reg/founder-mastery)** | Consejo asesor para fundadores fuera del código (copywriting, visibilidad GEO/IA, gestión, RR. HH., operaciones de servicio, finanzas) y paquete `.docx` de entrega | Disponible (MIT) |
+| **[ShipGraphic](https://github.com/Avalon-27reg/shipgraphic)** | CLI sin dependencias para generar infografías vectoriales SVG, HTML y PNG desde un DSL de texto compacto | Disponible (MIT) |
+| **[Local-Agent-Kit](https://github.com/Avalon-27reg/local-agent-kit)** | Puentes de infraestructura para agentes locales con vLLM/Qwen (límite multimodal de imágenes, proxy de cabeceras y mando móvil en Telegram con voz e hilos) | Disponible (MIT) |
 
 ---
 

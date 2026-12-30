@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import { createTempWorkspace, runCli } from "./helpers.mjs";
+import { REPO_ROOT, buildIsolatedEnv, createTempWorkspace, runCli } from "./helpers.mjs";
 
 let ws;
 
@@ -182,4 +183,66 @@ test("--preset claude streams TASK.md via stdin, parses stream-json, and flags p
   assert.equal(row.permission_denials, 1);
   assert.equal(row.diff, "");
   assert.ok(row.diagnostic && /permission/i.test(row.diagnostic), "Expected permission denial diagnostic on empty diff");
+});
+
+test("tools/shot.cjs exits 1 on Playwright launch error and compare fails with exit 1 while purging stale compare.png", () => {
+  const shotPath = path.join(REPO_ROOT, "tools", "shot.cjs");
+  const badPwPath = path.join(ws.root, "nonexistent-pw-browsers");
+  const dummyHtml = path.join(ws.root, "dummy.html");
+  const dummyPng = path.join(ws.root, "dummy.png");
+  fs.writeFileSync(dummyHtml, "<!DOCTYPE html><html><body>ok</body></html>", "utf8");
+
+  const shotRes = spawnSync(process.execPath, [shotPath, dummyHtml, dummyPng], {
+    cwd: ws.cwd,
+    encoding: "utf8",
+    env: buildIsolatedEnv(ws, { PLAYWRIGHT_BROWSERS_PATH: badPwPath })
+  });
+  assert.equal(shotRes.status, 1, "tools/shot.cjs must return exit code 1 when Playwright fails");
+  const shotJson = JSON.parse(shotRes.stdout.trim().split("\n").pop());
+  assert.equal(shotJson.ok, false);
+  assert.ok(shotJson.error && shotJson.error.length > 0);
+
+  const workdir = path.join(ws.root, "stale-png-workdir");
+  fs.mkdirSync(workdir, { recursive: true });
+  fs.writeFileSync(
+    path.join(workdir, "checks.json"),
+    JSON.stringify(
+      {
+        baseline: "chk-1",
+        checks: [{ id: "chk-1", label: "m1", status: "done", date: "2026-12-29T10:00:00", runs: ["20261229-100000-L1-m1-1"] }]
+      },
+      null,
+      2
+    ) + "\n",
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(workdir, "results.jsonl"),
+    JSON.stringify({
+      id: "20261229-100000-L1-m1-1",
+      level: 1,
+      label: "m1",
+      score: 100,
+      hidden_pct: 100,
+      passed: true,
+      infra_error: false,
+      timed_out: false,
+      wall_s: 12,
+      violations: [],
+      hidden_failed: []
+    }) + "\n",
+    "utf8"
+  );
+  const stalePngPath = path.join(workdir, "compare.png");
+  fs.writeFileSync(stalePngPath, "STALE_PNG", "utf8");
+
+  const cmpRes = runCli(ws, ["compare", "--workdir", workdir], {
+    extraEnv: { PLAYWRIGHT_BROWSERS_PATH: badPwPath }
+  });
+  assert.equal(cmpRes.status, 1, `compare must exit 1 on PNG render failure, got ${cmpRes.status}`);
+  assertCleanStderrNoStack(cmpRes.stderr);
+  assert.doesNotMatch(cmpRes.stdout, /Scorecard PNG:/, "Must not print Scorecard PNG path when render failed");
+  assert.equal(fs.existsSync(stalePngPath), false, "Stale compare.png must be deleted when PNG rendering fails");
+  const tmpLeftovers = fs.readdirSync(workdir).filter((f) => f.endsWith(".tmp") || f.endsWith(".tmp.png"));
+  assert.deepEqual(tmpLeftovers, [], "Temporary PNG/JSON files must be cleaned up on failure");
 });

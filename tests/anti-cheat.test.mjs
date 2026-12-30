@@ -32,6 +32,38 @@ test("atomic .check.lock blocks concurrent run and check with live PID (exit 1) 
   const blockedCheck = runCli(ws, ["check", "--label", "b2", "--repeat", "1", "--agent-cmd", cmd, "--workdir", workdir]);
   assert.equal(blockedCheck.status, 1, "check must exit 1 when live PID holds .check.lock");
 
+  // baseline must also respect live .check.lock and not mutate checks.json while check is active
+  const checksPath = path.join(workdir, "checks.json");
+  fs.writeFileSync(
+    checksPath,
+    JSON.stringify(
+      {
+        baseline: "chk-1",
+        checks: [
+          { id: "chk-1", label: "m1", status: "done", date: "2026-12-29T10:00:00", runs: [] },
+          { id: "chk-2", label: "m2", status: "done", date: "2026-12-29T10:05:00", runs: [] }
+        ]
+      },
+      null,
+      2
+    ) + "\n",
+    "utf8"
+  );
+  const blockedBaseline = runCli(ws, ["baseline", "--check", "chk-2", "--workdir", workdir]);
+  assert.equal(blockedBaseline.status, 1, "baseline must exit 1 when live PID holds .check.lock");
+  assert.equal(fs.readFileSync(lockPath, "utf8").trim(), String(process.pid), "Live .check.lock must remain intact");
+  assert.equal(
+    JSON.parse(fs.readFileSync(checksPath, "utf8")).baseline,
+    "chk-1",
+    "Blocked baseline command must not overwrite checks.json"
+  );
+
+  // Fresh empty/initializing .check.lock (< 2000ms old) must NOT be unlinked as stale
+  fs.writeFileSync(lockPath, "", "utf8");
+  const blockedFreshEmpty = runCli(ws, ["baseline", "--check", "chk-2", "--workdir", workdir]);
+  assert.equal(blockedFreshEmpty.status, 1, "Fresh empty .check.lock (< 2s) must block concurrent writers");
+  assert.equal(fs.existsSync(lockPath), true, "Fresh empty .check.lock (< 2s) must not be deleted");
+
   // Stale dead PID -> auto-cleaned and run succeeds
   fs.writeFileSync(lockPath, "999991\n", "utf8");
   const staleRun = runCli(ws, ["run", "--label", "ok", "--level", "1", "--agent-cmd", cmd, "--workdir", workdir]);

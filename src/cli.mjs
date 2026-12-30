@@ -225,7 +225,7 @@ export async function runCli(argv = process.argv.slice(2)) {
       });
     }
 
-    if (["selftest", "run", "check", "compare"].includes(opts.subcmd)) {
+    if (["selftest", "run", "check"].includes(opts.subcmd)) {
       checkChromiumInstalled();
     }
 
@@ -253,7 +253,7 @@ export async function runCli(argv = process.argv.slice(2)) {
       return 0;
     }
     if (opts.subcmd === "baseline") {
-      executeBaselineCommand(opts);
+      await executeBaselineCommand(opts);
       return 0;
     }
     if (opts.subcmd === "compare") {

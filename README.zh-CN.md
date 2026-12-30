@@ -103,9 +103,9 @@ ShipBench 是面向严谨 AI 辅助工程交付的开源产品线成员之一：
 | **[ShipSense](https://github.com/Avalon-27reg/shipsense)** | 零依赖 CLI 工具包、66 条生产实战规则、机械化代码守卫与 19 个跨平台智能体技能 | 已发布 (MIT) |
 | **[ShipQueue](https://github.com/Avalon-27reg/shipqueue)** | 自动化多模型交付调度引擎与发布队列，执行经 ShipSense 审计的计划 | 已发布 (MIT) |
 | **ShipBench** | 可视化双层 TypeScript 编码智能体基准测试，含隐藏测试、离线 Playwright 校验与前后对比评分卡 | 当前仓库 (MIT) |
-| **Founder-Mastery** | 面向创始人的非代码决策智囊库（文案、GEO/AI 搜索可见度、管理、招聘、服务业运营、财务）与 `.docx` 交付文档包 | 生态配套工具 |
-| **ShipGraphic** | 基于简洁文本 DSL 的零依赖矢量 SVG、HTML 与 PNG 信息图 CLI 生成器 | 生态配套工具 |
-| **Local-Agent-Kit** | 面向本地 vLLM/Qwen 编码智能体的基础设施桥接套件（多模态图片限流、请求头代理与移动端语音/话题 Telegram 遥控端） | 生态配套工具 |
+| **[Founder-Mastery](https://github.com/Avalon-27reg/founder-mastery)** | 面向创始人的非代码决策智囊库（文案、GEO/AI 搜索可见度、管理、招聘、服务业运营、财务）与 `.docx` 交付文档包 | 已发布 (MIT) |
+| **[ShipGraphic](https://github.com/Avalon-27reg/shipgraphic)** | 基于简洁文本 DSL 的零依赖矢量 SVG、HTML 与 PNG 信息图 CLI 生成器 | 已发布 (MIT) |
+| **[Local-Agent-Kit](https://github.com/Avalon-27reg/local-agent-kit)** | 面向本地 vLLM/Qwen 编码智能体的基础设施桥接套件（多模态图片限流、请求头代理与移动端语音/话题 Telegram 遥控端） | 已发布 (MIT) |
 
 ---
 

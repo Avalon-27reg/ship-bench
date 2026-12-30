@@ -67,6 +67,9 @@ test("repository i18n, typography, de-anonymization, and 4-language showcase inv
     const text = fs.readFileSync(abs, "utf8");
     assert.match(text, /https:\/\/github\.com\/Avalon-27reg\/shipsense/);
     assert.match(text, /https:\/\/github\.com\/Avalon-27reg\/shipqueue/);
+    assert.match(text, /https:\/\/github\.com\/Avalon-27reg\/founder-mastery/);
+    assert.match(text, /https:\/\/github\.com\/Avalon-27reg\/shipgraphic/);
+    assert.match(text, /https:\/\/github\.com\/Avalon-27reg\/local-agent-kit/);
     assert.match(text, /Founder-Mastery/);
     assert.match(text, /ShipGraphic/);
     assert.match(text, /Local-Agent-Kit/);
@@ -78,12 +81,12 @@ test("repository i18n, typography, de-anonymization, and 4-language showcase inv
     assert.doesNotMatch(text, /npx(?:\s+--yes)?\s+ship-bench\b/, `${name} must not advertise bare npx ship-bench`);
     assert.doesNotMatch(
       text,
-      /https:\/\/github\.com\/Avalon-27reg\/(?:founder-mastery|shipgraphic|local-agent-kit)/i,
-      `${name} must not link to unreleased companion repo URLs`
+      /Companion toolkit|Спутник экосистемы|生态配套工具|Herramienta complementaria/,
+      `${name} must use active release status for all ecosystem companion repos`
     );
-    if (name === "README.md") {
+    if (name !== "README.ru.md") {
       const withoutSwitcher = text.split("\n").slice(1).join("\n");
-      assert.doesNotMatch(withoutSwitcher, /[\u0400-\u04FF]/, "README.md body must contain 0 Cyrillic");
+      assert.doesNotMatch(withoutSwitcher, /[\u0400-\u04FF]/, `${name} body must contain 0 Cyrillic`);
     }
 
     const h2Count = (text.match(/^##\s+/gm) || []).length;

@@ -8,6 +8,7 @@ import {
   buildSummaryPayload,
   computeCheckStats,
   formatTabularReport,
+  writeFileAtomic,
   writeWorkdirSummary
 } from "./compare.mjs";
 import {
@@ -33,11 +34,13 @@ import {
   instantiateAgentArgs
 } from "./presets.mjs";
 
-function slugify(text) {
+export function slugify(text) {
   return (
     String(text || "")
       .replace(/[^A-Za-z0-9._-]+/g, "-")
-      .replace(/^-+|-+$/g, "") || "agent"
+      .replace(/\.{2,}/g, "-")
+      .replace(/-{2,}/g, "-")
+      .replace(/^[.-]+|[.-]+$/g, "") || "agent"
   );
 }
 
@@ -94,20 +97,30 @@ export async function withWorkdirLock(workdir, fn) {
   fs.mkdirSync(workdir, { recursive: true });
   const lockPath = path.join(workdir, ".check.lock");
 
-  function tryOpenExclusive() {
-    const fd = fs.openSync(lockPath, "wx", 0o600);
-    fs.writeFileSync(fd, `${process.pid}\n`, "utf8");
-    fs.closeSync(fd);
+  function tryAcquireLock() {
+    const tmpLockPath = path.join(workdir, `.check.lock.${process.pid}.${Date.now()}.tmp`);
+    try {
+      fs.writeFileSync(tmpLockPath, `${process.pid}\n`, { encoding: "utf8", mode: 0o600 });
+      fs.linkSync(tmpLockPath, lockPath);
+    } finally {
+      try {
+        fs.unlinkSync(tmpLockPath);
+      } catch {
+        // ignore cleanup error if tmpLockPath was not created
+      }
+    }
   }
 
   try {
-    tryOpenExclusive();
+    tryAcquireLock();
   } catch (err) {
     if (!err || err.code !== "EEXIST") {
       throw err;
     }
     let existingPid = Number.NaN;
+    let lockStat = null;
     try {
+      lockStat = fs.statSync(lockPath);
       existingPid = parseLockPid(fs.readFileSync(lockPath, "utf8"));
     } catch {
       existingPid = Number.NaN;
@@ -127,6 +140,10 @@ export async function withWorkdirLock(workdir, fn) {
           `Another benchmark run is already active in ${workdir} (PID ${existingPid}). Wait for it to finish.`
         );
       }
+    } else if (lockStat && Date.now() - lockStat.mtimeMs < 2000) {
+      throw new CliRuntimeError(
+        `Another benchmark run is initializing lock in ${workdir}. Wait for it to finish.`
+      );
     }
     try {
       fs.unlinkSync(lockPath);
@@ -134,7 +151,7 @@ export async function withWorkdirLock(workdir, fn) {
       // ignore ENOENT
     }
     try {
-      tryOpenExclusive();
+      tryAcquireLock();
     } catch (retryErr) {
       if (retryErr && retryErr.code === "EEXIST") {
         throw new CliRuntimeError(`Another benchmark run just acquired the lock in ${workdir}.`);
@@ -455,11 +472,8 @@ export function loadChecksFile(workdir) {
 }
 
 function saveChecksFile(workdir, data) {
-  fs.mkdirSync(workdir, { recursive: true });
   const checksPath = path.join(workdir, "checks.json");
-  const tmpPath = `${checksPath}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2) + "\n", "utf8");
-  fs.renameSync(tmpPath, checksPath);
+  writeFileAtomic(checksPath, JSON.stringify(data, null, 2) + "\n");
 }
 
 export async function runSingleAttempt({
@@ -627,7 +641,7 @@ export async function runSingleAttempt({
       score: finalScore
     };
 
-    fs.writeFileSync(path.join(artDir, "summary.json"), JSON.stringify(row, null, 2) + "\n", "utf8");
+    writeFileAtomic(path.join(artDir, "summary.json"), JSON.stringify(row, null, 2) + "\n");
     fs.appendFileSync(path.join(workdir, "results.jsonl"), JSON.stringify(row) + "\n", "utf8");
 
     const extraMsg =
@@ -782,32 +796,37 @@ export async function executeCheckCommand(opts, agentSpec) {
   });
 }
 
-export function executeBaselineCommand(opts) {
-  const checksPath = path.join(opts.workdir, "checks.json");
-  if (!fs.existsSync(checksPath)) {
+export async function executeBaselineCommand(opts) {
+  if (!fs.existsSync(opts.workdir)) {
     throw new CliRuntimeError(`No completed checks found in ${opts.workdir}`);
   }
-  const data = loadChecksFile(opts.workdir);
-  const done = data.checks.filter((c) => c.status === "done");
-  if (done.length === 0) {
-    throw new CliRuntimeError(`No completed checks found in ${opts.workdir}`);
-  }
-  let target;
-  if (opts.check) {
-    target = data.checks.find((c) => c.id === opts.check);
-    if (!target) {
-      throw new CliRuntimeError(`Check ID not found: ${opts.check}`);
+  return withWorkdirLock(opts.workdir, async () => {
+    const checksPath = path.join(opts.workdir, "checks.json");
+    if (!fs.existsSync(checksPath)) {
+      throw new CliRuntimeError(`No completed checks found in ${opts.workdir}`);
     }
-    if (target.status !== "done") {
-      throw new CliRuntimeError(`Check "${opts.check}" is not completed (status: ${target.status})`);
+    const data = loadChecksFile(opts.workdir);
+    const done = data.checks.filter((c) => c.status === "done");
+    if (done.length === 0) {
+      throw new CliRuntimeError(`No completed checks found in ${opts.workdir}`);
     }
-  } else {
-    target = done[done.length - 1];
-  }
-  const prev = data.baseline;
-  data.baseline = target.id;
-  saveChecksFile(opts.workdir, data);
-  console.log(`Baseline set to ${target.id} (previous: ${prev || "none"}).`);
+    let target;
+    if (opts.check) {
+      target = data.checks.find((c) => c.id === opts.check);
+      if (!target) {
+        throw new CliRuntimeError(`Check ID not found: ${opts.check}`);
+      }
+      if (target.status !== "done") {
+        throw new CliRuntimeError(`Check "${opts.check}" is not completed (status: ${target.status})`);
+      }
+    } else {
+      target = done[done.length - 1];
+    }
+    const prev = data.baseline;
+    data.baseline = target.id;
+    saveChecksFile(opts.workdir, data);
+    console.log(`Baseline set to ${target.id} (previous: ${prev || "none"}).`);
+  });
 }
 
 export function executeCompareCommand(opts) {

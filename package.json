@@ -1,6 +1,9 @@
 {
-  "name": "ship-bench",
+  "name": "@avallon-27reg/ship-bench",
   "version": "1.0.0",
+  "publishConfig": {
+    "access": "public"
+  },
   "description": "Visual two-tier TypeScript benchmark for local and cloud coding agents with hidden tests, offline Playwright verification, and Before vs After scorecards.",
   "license": "MIT",
   "type": "module",
